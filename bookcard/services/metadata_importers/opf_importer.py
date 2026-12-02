@@ -24,6 +24,7 @@ from lxml import etree  # type: ignore[attr-defined]
 
 from bookcard.api.schemas.books import BookUpdate
 from bookcard.services.metadata_importers.base import MetadataImporter
+from bookcard.services.opf_identifiers import split_prefixed_value
 
 # OPF namespaces
 NS_OPF = "http://www.idpf.org/2007/opf"
@@ -217,9 +218,17 @@ class OpfImporter(MetadataImporter):
             if not id_elem.text:
                 continue
 
+            value = id_elem.text.strip()
             scheme = id_elem.get("scheme") or id_elem.get(f"{{{NS_OPF}}}scheme", "")
-            id_type = scheme.lower() if scheme else "unknown"
-            identifiers.append({"type": id_type, "val": id_elem.text.strip()})
+            if scheme:
+                identifiers.append({"type": scheme.lower(), "val": value})
+                continue
+            # Calibre-style EPUB 3 identifiers carry the type as a prefix
+            prefixed = split_prefixed_value(value)
+            if prefixed is not None:
+                identifiers.append({"type": prefixed[0], "val": prefixed[1]})
+            else:
+                identifiers.append({"type": "unknown", "val": value})
 
         if identifiers:
             update["identifiers"] = identifiers

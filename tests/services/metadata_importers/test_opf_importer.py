@@ -154,6 +154,24 @@ def test_import_metadata_identifier_without_scheme() -> None:
     assert result.identifiers[0]["val"] == "unknown-id"
 
 
+def test_import_metadata_identifier_with_type_prefix() -> None:
+    """Test import_metadata reads Calibre-style EPUB 3 prefixed identifiers."""
+    opf_content = """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <dc:title>Test Book</dc:title>
+        <dc:identifier>urn:isbn:9780593955994</dc:identifier>
+        <dc:identifier>amazon:B09R6C5X88</dc:identifier>
+    </metadata>
+</package>"""
+    result = OpfImporter().import_metadata(opf_content)
+
+    assert result.identifiers == [
+        {"type": "isbn", "val": "9780593955994"},
+        {"type": "amazon", "val": "B09R6C5X88"},
+    ]
+
+
 def test_import_metadata_identifier_with_opf_scheme() -> None:
     """Test import_metadata with identifier using opf:scheme attribute."""
     opf_content = """<?xml version="1.0" encoding="UTF-8"?>
