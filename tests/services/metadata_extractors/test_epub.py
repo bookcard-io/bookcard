@@ -419,6 +419,43 @@ def test_normalize_identifier(extractor: EpubMetadataExtractor) -> None:
     assert result["type"] in ("isbn13", "isbn", "isbn10")
 
 
+@pytest.mark.parametrize(
+    ("scheme", "value", "expected"),
+    [
+        ("", "amazon:B09R6C5X88", {"type": "amazon", "val": "B09R6C5X88"}),
+        (
+            "",
+            "8dfc0d98-4713-456c-9dcb-062eee974883",
+            {"type": "uuid", "val": "8dfc0d98-4713-456c-9dcb-062eee974883"},
+        ),
+        ("", "9780593955994", {"type": "isbn13", "val": "9780593955994"}),
+        ("amazon", "B09R6C5X88", {"type": "amazon", "val": "B09R6C5X88"}),
+    ],
+)
+def test_normalize_identifier_prefixed_and_uuid(
+    extractor: EpubMetadataExtractor,
+    scheme: str,
+    value: str,
+    expected: dict[str, str],
+) -> None:
+    """Test _normalize_identifier handles type prefixes and bare UUIDs."""
+    assert extractor._normalize_identifier(scheme, value) == expected
+
+
+def test_extract_identifiers_opf_scheme(extractor: EpubMetadataExtractor) -> None:
+    """Test _extract_identifiers reads the namespaced OPF 2.0 opf:scheme."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    ident_elem = etree.fromstring(
+        '<identifier xmlns="http://purl.org/dc/elements/1.1/" '
+        'xmlns:opf="http://www.idpf.org/2007/opf" opf:scheme="AMAZON">'
+        "B09R6C5X88</identifier>",
+        parser=parser,
+    )
+
+    identifiers = extractor._extract_identifiers([ident_elem], {}, "")
+    assert identifiers == [{"type": "amazon", "val": "B09R6C5X88"}]
+
+
 def test_extract_contributors(extractor: EpubMetadataExtractor) -> None:
     """Test _extract_contributors (covers lines 550-585)."""
     parser = etree.XMLParser(resolve_entities=False, no_network=True)

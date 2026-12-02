@@ -31,7 +31,7 @@ from bookcard.services.metadata_enforcement.ebook_enforcer import (
     EbookMetadataEnforcer,
 )
 from bookcard.services.metadata_enforcement.epub_cover_embedder import EpubCoverEmbedder
-from bookcard.services.opf_service import OpfService
+from bookcard.services.opf_service import OPF_VERSION_3, OpfService
 
 logger = logging.getLogger(__name__)
 
@@ -116,8 +116,11 @@ class EpubMetadataEnforcer(EbookMetadataEnforcer):
                 )
                 return False
 
-            # Generate new OPF metadata
-            opf_result = self._opf_service.generate_opf(book_with_rels)
+            # Generate new OPF metadata matching the package's OPF version
+            opf_result = self._opf_service.generate_opf(
+                book_with_rels,
+                opf_version=self._read_opf_version(contents.files[opf_path]),
+            )
 
             # Update OPF content
             if not self._update_opf_content(contents, opf_path, opf_result.xml_content):
@@ -154,12 +157,32 @@ class EpubMetadataEnforcer(EbookMetadataEnforcer):
         else:
             return True
 
+    @staticmethod
+    def _read_opf_version(opf_xml: str) -> str:
+        """Read the ``version`` attribute of an OPF package.
+
+        Parameters
+        ----------
+        opf_xml : str
+            OPF XML content.
+
+        Returns
+        -------
+        str
+            Package version, defaulting to ``3.0`` when absent.
+        """
+        root = etree.fromstring(opf_xml.encode("utf-8"))
+        return root.get("version") or OPF_VERSION_3
+
     def _update_opf_content(
         self, contents: EPUBContents, opf_path: str, new_opf_xml: str
     ) -> bool:
         """Update OPF content in EPUB contents.
 
-        Replaces metadata section while preserving manifest and spine.
+        Replaces metadata section while preserving manifest and spine. The
+        package's ``unique-identifier`` is pointed at the new metadata's unique
+        identifier, and an existing ``<meta name="cover">`` is carried over so
+        the cover stays referenced.
         """
         try:
             existing_opf_content = contents.files.get(opf_path)
@@ -193,6 +216,19 @@ class EpubMetadataEnforcer(EbookMetadataEnforcer):
             if existing_metadata is None or new_metadata is None:
                 logger.warning("Failed to find metadata in OPF")
                 return False
+
+            existing_cover_meta = existing_metadata.find(
+                "opf:meta[@name='cover']", namespaces={"opf": NS_OPF}
+            )
+            new_cover_meta = new_metadata.find(
+                "opf:meta[@name='cover']", namespaces={"opf": NS_OPF}
+            )
+            if existing_cover_meta is not None and new_cover_meta is None:
+                new_metadata.append(existing_cover_meta)
+
+            new_unique_id = new_opf_root.get("unique-identifier")
+            if new_unique_id:
+                existing_opf_root.set("unique-identifier", new_unique_id)
 
             existing_opf_root.remove(existing_metadata)
             existing_opf_root.insert(0, new_metadata)

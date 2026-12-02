@@ -44,6 +44,8 @@ class StructuredMetadata:
         List of author names.
     uuid : str
         Unique identifier.
+    title_sort : str | None
+        Sortable title.
     author_sort : str | None
         Sortable author name.
     publisher : str | None
@@ -76,6 +78,7 @@ class StructuredMetadata:
     title: str
     authors: list[str]
     uuid: str
+    title_sort: str | None = None
     author_sort: str | None = None
     publisher: str | None = None
     pubdate: str | None = None
@@ -128,6 +131,7 @@ class MetadataBuilder:
             title=book.title,
             authors=book_with_rels.authors,
             uuid=book.uuid or f"calibre-book-{book.id}",
+            title_sort=book.sort,
             author_sort=book.author_sort,
             publisher=book_with_rels.publisher,
             pubdate=MetadataBuilder._format_date(book.pubdate),

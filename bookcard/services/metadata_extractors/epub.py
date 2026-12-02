@@ -31,6 +31,7 @@ from datetime import UTC, datetime
 
 from bookcard.services.book_metadata import BookMetadata, Contributor
 from bookcard.services.metadata_extractors.base import MetadataExtractionStrategy
+from bookcard.services.opf_identifiers import is_uuid, split_prefixed_value
 from lxml import etree  # type: ignore[attr-defined]
 from typing import TYPE_CHECKING
 
@@ -486,8 +487,10 @@ class EpubMetadataExtractor(MetadataExtractionStrategy):
 
             ident_val = ident_val.strip()
 
-            # Get scheme
-            scheme = ident_elem.get("scheme", "").lower()
+            # Get scheme (OPF 2.0 opf:scheme, or a bare scheme attribute)
+            scheme = (
+                ident_elem.get(f"{{{NS_OPF}}}scheme") or ident_elem.get("scheme", "")
+            ).lower()
 
             # Check refinements for identifier-type
             ident_type_prop = self._get_property_value(
@@ -520,6 +523,14 @@ class EpubMetadataExtractor(MetadataExtractionStrategy):
         # Handle DOI
         if value.lower().startswith("doi:"):
             return {"type": "doi", "val": value[4:]}
+
+        if not scheme:
+            # Calibre-style EPUB 3 identifiers carry the type as a prefix
+            prefixed = split_prefixed_value(value)
+            if prefixed is not None:
+                return {"type": prefixed[0], "val": prefixed[1]}
+            if is_uuid(value):
+                return {"type": "uuid", "val": value}
 
         # Handle ISBN
         if scheme in ("isbn", "") or not scheme:

@@ -24,7 +24,13 @@ from lxml import etree  # type: ignore[import]
 
 from bookcard.models.core import Book
 from bookcard.repositories.models import BookWithFullRelations
-from bookcard.services.opf_service import OpfMetadataResult, OpfService
+from bookcard.services.metadata_builder import MetadataBuilder
+from bookcard.services.opf_service import (
+    NS_DC,
+    NS_OPF,
+    OpfMetadataResult,
+    OpfService,
+)
 
 
 @pytest.fixture
@@ -129,8 +135,16 @@ def test_create_package_element() -> None:
 
     assert package.tag == "package"
     assert package.get("version") == "3.0"
-    assert package.get("unique_identifier") == "bookid"
+    assert package.get("unique-identifier") == "bookid"
     assert package.nsmap is not None
+
+
+def test_create_package_element_opf2() -> None:
+    """Test _create_package_element with an OPF 2.0 version."""
+    package = OpfService()._create_package_element("2.0")
+
+    assert package.get("version") == "2.0"
+    assert package.get("unique-identifier") == "bookid"
 
 
 def test_add_identifier(book_with_full_metadata: BookWithFullRelations) -> None:
@@ -242,10 +256,26 @@ def test_add_publication_date(book_with_full_metadata: BookWithFullRelations) ->
     structured = MetadataBuilder.build(book_with_full_metadata)
     service._add_publication_date(metadata, structured)
 
-    dates = metadata.findall(".//{http://purl.org/dc/terms/}date")
+    dates = metadata.findall(f".//{{{NS_DC}}}date")
     assert len(dates) == 1
-    assert dates[0].get("event") == "publication"
+    assert dates[0].get(f"{{{NS_OPF}}}event") is None
     assert dates[0].text == "2020-01-01"  # Date part only
+
+
+def test_add_publication_date_opf2(
+    book_with_full_metadata: BookWithFullRelations,
+) -> None:
+    """Test _add_publication_date marks the publication event for OPF 2.0."""
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    structured = MetadataBuilder.build(book_with_full_metadata)
+    service._add_publication_date(metadata, structured, epub2=True)
+
+    dates = metadata.findall(f".//{{{NS_DC}}}date")
+    assert len(dates) == 1
+    assert dates[0].get(f"{{{NS_OPF}}}event") == "publication"
+    assert dates[0].text == "2020-01-01"
 
 
 def test_add_publication_date_with_timestamp(book: Book) -> None:
@@ -277,7 +307,7 @@ def test_add_publication_date_with_timestamp(book: Book) -> None:
     structured = MetadataBuilder.build(book_with_date)
     service._add_publication_date(metadata, structured)
 
-    dates = metadata.findall(".//{http://purl.org/dc/terms/}date")
+    dates = metadata.findall(f".//{{{NS_DC}}}date")
     assert len(dates) == 1
     # Should extract date part only
     assert "T" not in dates[0].text or dates[0].text.split("T")[0] == "2020-01-01"
@@ -362,15 +392,26 @@ def test_add_identifiers(book_with_full_metadata: BookWithFullRelations) -> None
     service._add_identifiers(metadata, structured)
 
     identifiers = metadata.findall(".//{http://purl.org/dc/elements/1.1/}identifier")
-    # Should have at least 2 (one isbn, one asin)
-    assert len(identifiers) >= 2
-    # Check for ISBN scheme
-    isbn_found = False
-    for id_elem in identifiers:
-        if id_elem.get("scheme") == "ISBN":
-            isbn_found = True
-            assert "978-1234567890" in id_elem.text
-    assert isbn_found
+    assert [i.text for i in identifiers] == [
+        "urn:isbn:978-1234567890",
+        "asin:B01234567",
+    ]
+    assert all(i.get(f"{{{NS_OPF}}}scheme") is None for i in identifiers)
+
+
+def test_add_identifiers_opf2(book_with_full_metadata: BookWithFullRelations) -> None:
+    """Test _add_identifiers types identifiers with opf:scheme for OPF 2.0."""
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    structured = MetadataBuilder.build(book_with_full_metadata)
+    service._add_identifiers(metadata, structured, epub2=True)
+
+    identifiers = metadata.findall(f".//{{{NS_DC}}}identifier")
+    assert [(i.get(f"{{{NS_OPF}}}scheme"), i.text) for i in identifiers] == [
+        ("ISBN", "978-1234567890"),
+        ("ASIN", "B01234567"),
+    ]
 
 
 def test_add_identifiers_isbn_lowercase(book: Book) -> None:
@@ -402,11 +443,7 @@ def test_add_identifiers_isbn_lowercase(book: Book) -> None:
     service._add_identifiers(metadata, structured)
 
     identifiers = metadata.findall(".//{http://purl.org/dc/elements/1.1/}identifier")
-    isbn_found = False
-    for id_elem in identifiers:
-        if id_elem.get("scheme") == "ISBN":
-            isbn_found = True
-    assert isbn_found
+    assert [i.text for i in identifiers] == ["urn:isbn:978-1234567890"]
 
 
 def test_add_identifiers_empty_val(book: Book) -> None:
@@ -560,9 +597,9 @@ def test_add_rating(book_with_full_metadata: BookWithFullRelations) -> None:
     structured = MetadataBuilder.build(book_with_full_metadata)
     service._add_rating(metadata, structured)
 
-    rating_meta = metadata.findall('.//meta[@property="calibre:rating"]')
+    rating_meta = metadata.findall('.//meta[@name="calibre:rating"]')
     assert len(rating_meta) == 1
-    assert rating_meta[0].text == "4"
+    assert rating_meta[0].get("content") == "4"
 
 
 def test_add_rating_without_rating(book_minimal: BookWithFullRelations) -> None:
@@ -576,7 +613,7 @@ def test_add_rating_without_rating(book_minimal: BookWithFullRelations) -> None:
     structured = MetadataBuilder.build(book_minimal)
     service._add_rating(metadata, structured)
 
-    rating_meta = metadata.findall('.//meta[@property="calibre:rating"]')
+    rating_meta = metadata.findall('.//meta[@name="calibre:rating"]')
     assert len(rating_meta) == 0
 
 
@@ -686,3 +723,147 @@ def test_add_modified_date_without_timestamp(
 
     modified_meta = metadata.findall('.//meta[@property="dcterms:modified"]')
     assert len(modified_meta) == 0
+
+
+def test_add_modified_date_opf2(book_with_full_metadata: BookWithFullRelations) -> None:
+    """Test _add_modified_date uses a modification dc:date for OPF 2.0."""
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    structured = MetadataBuilder.build(book_with_full_metadata)
+    service._add_modified_date(metadata, structured, epub2=True)
+
+    assert metadata.findall('.//meta[@property="dcterms:modified"]') == []
+    dates = metadata.findall(f".//{{{NS_DC}}}date")
+    assert len(dates) == 1
+    assert dates[0].get(f"{{{NS_OPF}}}event") == "modification"
+    assert dates[0].text.endswith("Z")
+
+
+def test_add_identifier_opf2(book_with_full_metadata: BookWithFullRelations) -> None:
+    """Test _add_identifier marks the uuid scheme for OPF 2.0."""
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    structured = MetadataBuilder.build(book_with_full_metadata)
+    service._add_identifier(metadata, structured, epub2=True)
+
+    identifier = metadata.find(f".//{{{NS_DC}}}identifier")
+    assert identifier.get("id") == "bookid"
+    assert identifier.get(f"{{{NS_OPF}}}scheme") == "uuid"
+
+
+def test_add_authors_single_author_epub3(book: Book) -> None:
+    """Test _add_authors refines role and file-as for a single EPUB 3 author."""
+    book.author_sort = "Doe, Jane"
+    rels = BookWithFullRelations(
+        book=book,
+        authors=["Jane Doe"],
+        series=None,
+        series_id=None,
+        tags=[],
+        identifiers=[],
+        description=None,
+        publisher=None,
+        publisher_id=None,
+        languages=[],
+        language_ids=[],
+        rating=None,
+        rating_id=None,
+        formats=[],
+    )
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    service._add_authors(metadata, MetadataBuilder.build(rels))
+
+    creator = metadata.find(f".//{{{NS_DC}}}creator")
+    assert creator.get("id") == "creator01"
+    role = metadata.find('.//meta[@property="role"]')
+    assert role.get("refines") == "#creator01"
+    assert role.get("scheme") == "marc:relators"
+    assert role.text == "aut"
+    file_as = metadata.find('.//meta[@property="file-as"]')
+    assert file_as.get("refines") == "#creator01"
+    assert file_as.text == "Doe, Jane"
+
+
+def test_add_authors_opf2(book_with_full_metadata: BookWithFullRelations) -> None:
+    """Test _add_authors uses opf:role and omits file-as for multiple authors."""
+    book_with_full_metadata.book.author_sort = "One, Author & Two, Author"
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    service._add_authors(
+        metadata, MetadataBuilder.build(book_with_full_metadata), epub2=True
+    )
+
+    creators = metadata.findall(f".//{{{NS_DC}}}creator")
+    assert [c.get(f"{{{NS_OPF}}}role") for c in creators] == ["aut", "aut"]
+    assert all(c.get(f"{{{NS_OPF}}}file-as") is None for c in creators)
+    assert metadata.findall('.//meta[@property="role"]') == []
+
+
+def test_add_series_writes_calibre_and_collection_type(
+    book_with_full_metadata: BookWithFullRelations,
+) -> None:
+    """Test _add_series writes Calibre meta and a series-typed collection."""
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    service._add_series(metadata, MetadataBuilder.build(book_with_full_metadata))
+
+    assert metadata.find('.//meta[@name="calibre:series"]').get("content") == (
+        "Test Series"
+    )
+    assert metadata.find('.//meta[@name="calibre:series_index"]').get("content") == (
+        "1.5"
+    )
+    collection_type = metadata.find('.//meta[@property="collection-type"]')
+    assert collection_type.get("refines") == "#series"
+    assert collection_type.text == "series"
+
+
+def test_add_series_opf2(book_with_full_metadata: BookWithFullRelations) -> None:
+    """Test _add_series only writes Calibre meta for OPF 2.0."""
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    service._add_series(
+        metadata, MetadataBuilder.build(book_with_full_metadata), epub2=True
+    )
+
+    assert metadata.find('.//meta[@name="calibre:series"]') is not None
+    assert metadata.find('.//meta[@name="calibre:series_index"]') is not None
+    assert metadata.findall(".//meta[@property]") == []
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [("Test Book, The", ["Test Book, The"]), (None, [])],
+)
+def test_add_title_sort(
+    book_with_full_metadata: BookWithFullRelations,
+    sort: str | None,
+    expected: list[str],
+) -> None:
+    """Test _add_title_sort writes calibre:title_sort only when set."""
+    book_with_full_metadata.book.sort = sort
+    service = OpfService()
+    metadata = etree.SubElement(service._create_package_element(), "metadata")
+
+    service._add_title_sort(metadata, MetadataBuilder.build(book_with_full_metadata))
+
+    metas = metadata.findall('.//meta[@name="calibre:title_sort"]')
+    assert [m.get("content") for m in metas] == expected
+
+
+def test_generate_opf_opf2(book_with_full_metadata: BookWithFullRelations) -> None:
+    """Test generate_opf produces an OPF 2.0 package without EPUB 3 markup."""
+    result = OpfService().generate_opf(book_with_full_metadata, opf_version="2.0")
+
+    root = etree.fromstring(result.xml_content.encode("utf-8"))
+    assert root.get("version") == "2.0"
+    assert root.get("unique-identifier") == "bookid"
+    assert root.findall(f".//{{{NS_OPF}}}meta[@property]") == []
+    assert root.findall(".//*[@refines]") == []
