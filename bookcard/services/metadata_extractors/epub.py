@@ -167,25 +167,9 @@ class EpubMetadataExtractor(MetadataExtractionStrategy):
             # Fallback to root if no metadata element
             metadata_elem = root
 
-        # Group elements by type
-        dc_elements = {}
-        meta_elements = []
-        legacy_meta = {}
-
-        for child in metadata_elem:
-            child_ns = etree.QName(child).namespace
-            if child_ns == NS_DC:
-                tag = child.tag.split("}")[-1] if "}" in child.tag else child.tag
-                if tag not in dc_elements:
-                    dc_elements[tag] = []
-                dc_elements[tag].append(child)
-            elif child_ns == NS_OPF and child.tag.endswith("}meta"):
-                if child.get("name") and child.get("content"):
-                    # EPUB 2 legacy meta
-                    legacy_meta[child.get("name")] = child.get("content")
-                elif child.get("property"):
-                    # EPUB 3 meta with property
-                    meta_elements.append(child)
+        dc_elements, meta_elements, legacy_meta = self._group_metadata_elements(
+            metadata_elem
+        )
 
         # Build refinements map (EPUB 3)
         refinements = self._build_refinements(metadata_elem, ns, prefixes)
@@ -265,6 +249,51 @@ class EpubMetadataExtractor(MetadataExtractionStrategy):
             for match in re.finditer(r"(\w+):\s*([^\s]+)", prefix_attr):
                 prefixes[match.group(1)] = match.group(2)
         return prefixes
+
+    def _group_metadata_elements(
+        self,
+        metadata_elem: EtreeElement,
+    ) -> tuple[dict[str, list[EtreeElement]], list[EtreeElement], dict[str, str]]:
+        """Group OPF metadata children by Dublin Core tag and meta type.
+
+        Parameters
+        ----------
+        metadata_elem : EtreeElement
+            OPF ``metadata`` element.
+
+        Returns
+        -------
+        tuple[dict[str, list[EtreeElement]], list[EtreeElement], dict[str, str]]
+            Dublin Core elements keyed by local tag, EPUB 3 ``meta`` elements
+            with a ``property`` attribute, and EPUB 2 legacy ``meta`` name to
+            content mappings. Comment and processing-instruction nodes are
+            skipped.
+        """
+        dc_elements: dict[str, list[EtreeElement]] = {}
+        meta_elements: list[EtreeElement] = []
+        legacy_meta: dict[str, str] = {}
+
+        for child in metadata_elem:
+            # Comment and PI nodes have a non-string tag; QName() rejects them.
+            if not isinstance(child.tag, str):
+                continue
+            child_ns = etree.QName(child).namespace
+            if child_ns == NS_DC:
+                tag = child.tag.split("}")[-1] if "}" in child.tag else child.tag
+                if tag not in dc_elements:
+                    dc_elements[tag] = []
+                dc_elements[tag].append(child)
+            elif child_ns == NS_OPF and child.tag.endswith("}meta"):
+                name = child.get("name")
+                content = child.get("content")
+                if name and content:
+                    # EPUB 2 legacy meta
+                    legacy_meta[name] = content
+                elif child.get("property"):
+                    # EPUB 3 meta with property
+                    meta_elements.append(child)
+
+        return dc_elements, meta_elements, legacy_meta
 
     def _build_refinements(
         self,
