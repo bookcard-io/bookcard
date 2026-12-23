@@ -157,6 +157,34 @@ def test_extract_metadata_basic(extractor: EpubMetadataExtractor) -> None:
         file_path.unlink()
 
 
+def test_extract_metadata_skips_opf_comments(
+    extractor: EpubMetadataExtractor,
+) -> None:
+    """Extract metadata when OPF metadata contains XML comments."""
+    opf_content = """<?xml version="1.0"?>
+    <package version="2.0" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <metadata>
+            <dc:title>Commented Book</dc:title>
+            <dc:creator>Comment Author</dc:creator>
+            <!--ACCESSIBILITY-->
+            <meta name="cover" content="cover-image"/>
+            <!--END ACCESSIBILITY-->
+            <dc:publisher>Test Publisher</dc:publisher>
+            <dc:language>en</dc:language>
+        </metadata>
+    </package>"""
+
+    file_path = _create_mock_epub(opf_content)
+
+    try:
+        metadata = extractor.extract(file_path, "commented.epub")
+        assert metadata.title == "Commented Book"
+        assert metadata.author == "Comment Author"
+        assert metadata.publisher == "Test Publisher"
+    finally:
+        file_path.unlink()
+
+
 def test_get_prefixes(extractor: EpubMetadataExtractor) -> None:
     """Test _get_prefixes (covers lines 255-265)."""
     opf_content = """<?xml version="1.0"?>
