@@ -1,8 +1,13 @@
 #!/bin/bash
 set -e
 
+BACKEND_PID=""
+FRONTEND_PID=""
+SHUTTING_DOWN=0
+
 # Function to handle shutdown gracefully
 shutdown() {
+    SHUTTING_DOWN=1
     echo "Received shutdown signal, stopping services..."
     if [ -n "$BACKEND_PID" ]; then
         kill -TERM "$BACKEND_PID" 2>/dev/null || true
@@ -59,5 +64,34 @@ echo "Starting frontend server on port 3000..."
 cd /app/web && npm start &
 FRONTEND_PID=$!
 
-# Wait for both processes
-wait $BACKEND_PID $FRONTEND_PID
+# If either process exits, stop the other and fail so Docker can restart.
+set +e
+wait -n "$BACKEND_PID" "$FRONTEND_PID"
+exit_status=$?
+set -e
+
+if [ "$SHUTTING_DOWN" -eq 1 ]; then
+    exit 0
+fi
+
+if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+    echo "Backend process exited unexpectedly (status ${exit_status})"
+elif ! kill -0 "$FRONTEND_PID" 2>/dev/null; then
+    echo "Frontend process exited unexpectedly (status ${exit_status})"
+else
+    echo "A supervised process exited unexpectedly (status ${exit_status})"
+fi
+
+if [ -n "$BACKEND_PID" ]; then
+    kill -TERM "$BACKEND_PID" 2>/dev/null || true
+fi
+if [ -n "$FRONTEND_PID" ]; then
+    kill -TERM "$FRONTEND_PID" 2>/dev/null || true
+fi
+wait "$BACKEND_PID" "$FRONTEND_PID" 2>/dev/null || true
+
+# Always fail so restart: unless-stopped recreates a complete stack.
+if [ "$exit_status" -eq 0 ]; then
+    exit 1
+fi
+exit "$exit_status"

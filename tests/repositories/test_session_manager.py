@@ -16,10 +16,14 @@
 from __future__ import annotations
 
 from pathlib import Path  # noqa: TC003
+from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 
 from bookcard.repositories.session_manager import CalibreSessionManager
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_calibre_session_manager_sets_sqlite_pragmas(tmp_path: Path) -> None:
@@ -36,5 +40,31 @@ def test_calibre_session_manager_sets_sqlite_pragmas(tmp_path: Path) -> None:
         assert journal_mode[0].lower() == "wal"
 
         busy_timeout = conn.execute(text("PRAGMA busy_timeout")).fetchone()
+        assert busy_timeout is not None
+        assert busy_timeout[0] == 30000
+
+
+def test_calibre_session_manager_uses_delete_journal_on_network_fs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure Calibre connections disable WAL on network filesystems."""
+    db_file = tmp_path / "metadata.db"
+    db_file.touch()
+    monkeypatch.setattr(
+        "bookcard.db.sqlite_runtime.is_network_filesystem",
+        lambda _path: True,
+    )
+
+    manager = CalibreSessionManager(str(tmp_path), "metadata.db")
+    engine = manager._get_engine()
+
+    with engine.connect() as conn:
+        journal_mode = conn.execute(text("PRAGMA journal_mode")).fetchone()
+        mmap_size = conn.execute(text("PRAGMA mmap_size")).fetchone()
+        busy_timeout = conn.execute(text("PRAGMA busy_timeout")).fetchone()
+        assert journal_mode is not None
+        assert journal_mode[0].lower() == "delete"
+        assert mmap_size is not None
+        assert mmap_size[0] == 0
         assert busy_timeout is not None
         assert busy_timeout[0] == 30000

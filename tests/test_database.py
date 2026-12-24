@@ -234,3 +234,29 @@ def test_create_db_engine_sqlite_pragma_setup(tmp_path: Path) -> None:
         result = conn.execute(text("PRAGMA busy_timeout")).fetchone()
         assert result is not None
         assert result[0] == 30000
+
+
+def test_create_db_engine_sqlite_network_pragma_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test SQLite uses DELETE journal mode on network filesystems."""
+    db_file = tmp_path / "test_network_pragma.db"
+    monkeypatch.setattr(
+        "bookcard.db.sqlite_runtime.is_network_filesystem",
+        lambda _path: True,
+    )
+    cfg = SimpleNamespace(database_url=f"sqlite:///{db_file}", echo_sql=False)
+    engine = db.create_db_engine(cfg)  # type: ignore[arg-type]
+
+    with engine.connect() as conn:
+        result = conn.execute(text("PRAGMA journal_mode")).fetchone()
+        assert result is not None
+        assert result[0].lower() == "delete"
+
+        result = conn.execute(text("PRAGMA mmap_size")).fetchone()
+        assert result is not None
+        assert result[0] == 0
+
+        result = conn.execute(text("PRAGMA busy_timeout")).fetchone()
+        assert result is not None
+        assert result[0] == 30000

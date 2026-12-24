@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 from sqlmodel import Session, create_engine, select
 
 from bookcard.models.system import LibraryId, Preference
@@ -147,6 +147,69 @@ class TestCalibreDatabaseInitializerInitialize:
                 pref = session.exec(stmt).first()
                 assert pref is not None
                 assert pref.val == str(tmp_db_path)
+        finally:
+            engine.dispose(close=True)
+
+    def test_initialize_applies_sqlite_runtime_pragmas(
+        self, tmp_db_path: Path, db_file: str
+    ) -> None:
+        """Test initialize applies the shared SQLite pragma policy.
+
+        Parameters
+        ----------
+        tmp_db_path : Path
+            Temporary database path.
+        db_file : str
+            Database filename.
+        """
+        initializer = CalibreDatabaseInitializer(str(tmp_db_path), db_file)
+        initializer.initialize()
+
+        engine = CalibreDatabaseInitializer._create_engine(tmp_db_path / db_file)
+        try:
+            with engine.connect() as conn:
+                journal_mode = conn.execute(text("PRAGMA journal_mode")).fetchone()
+                busy_timeout = conn.execute(text("PRAGMA busy_timeout")).fetchone()
+                assert journal_mode is not None
+                assert journal_mode[0].lower() == "wal"
+                assert busy_timeout is not None
+                assert busy_timeout[0] == 30000
+        finally:
+            engine.dispose(close=True)
+
+    def test_initialize_uses_delete_journal_on_network_fs(
+        self,
+        tmp_db_path: Path,
+        db_file: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Test initialize uses DELETE journal mode on network filesystems.
+
+        Parameters
+        ----------
+        tmp_db_path : Path
+            Temporary database path.
+        db_file : str
+            Database filename.
+        monkeypatch : pytest.MonkeyPatch
+            Pytest monkeypatch fixture.
+        """
+        monkeypatch.setattr(
+            "bookcard.db.sqlite_runtime.is_network_filesystem",
+            lambda _path: True,
+        )
+        initializer = CalibreDatabaseInitializer(str(tmp_db_path), db_file)
+        initializer.initialize()
+
+        engine = CalibreDatabaseInitializer._create_engine(tmp_db_path / db_file)
+        try:
+            with engine.connect() as conn:
+                journal_mode = conn.execute(text("PRAGMA journal_mode")).fetchone()
+                mmap_size = conn.execute(text("PRAGMA mmap_size")).fetchone()
+                assert journal_mode is not None
+                assert journal_mode[0].lower() == "delete"
+                assert mmap_size is not None
+                assert mmap_size[0] == 0
         finally:
             engine.dispose(close=True)
 
@@ -588,3 +651,34 @@ class TestCalibreDatabaseInitializerValidateExistingDatabase:
             str(tmp_db_path), custom_file
         )
         assert result is True
+
+    def test_validate_existing_database_applies_sqlite_pragmas(
+        self, tmp_db_path: Path, db_file: str
+    ) -> None:
+        """Test validation opens the database with the shared pragma policy.
+
+        Parameters
+        ----------
+        tmp_db_path : Path
+            Temporary database path.
+        db_file : str
+            Database filename.
+        """
+        initializer = CalibreDatabaseInitializer(str(tmp_db_path), db_file)
+        initializer.initialize()
+
+        assert (
+            CalibreDatabaseInitializer.validate_existing_database(
+                str(tmp_db_path), db_file
+            )
+            is True
+        )
+
+        engine = CalibreDatabaseInitializer._create_engine(tmp_db_path / db_file)
+        try:
+            with engine.connect() as conn:
+                busy_timeout = conn.execute(text("PRAGMA busy_timeout")).fetchone()
+                assert busy_timeout is not None
+                assert busy_timeout[0] == 30000
+        finally:
+            engine.dispose(close=True)
