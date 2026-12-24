@@ -31,6 +31,7 @@ from bookcard.models.core import (
     Comment,
 )
 from bookcard.models.media import Data
+from bookcard.services.opf_identifiers import ISBN_TYPES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -44,12 +45,83 @@ if TYPE_CHECKING:
         ISessionManager,
     )
     from bookcard.repositories.models import BookWithFullRelations
-    from bookcard.services.book_metadata import BookMetadata
+    from bookcard.services.book_metadata import BookMetadata, Contributor
 
     from .pathing import BookPathService
     from .retry import SQLiteRetryPolicy
 
 logger = logging.getLogger(__name__)
+
+_AUTHOR_ROLES = frozenset({"author", "aut"})
+_ISBN_TYPE_PRIORITY = ("isbn13", "isbn", "isbn10")
+
+
+def _primary_author_sort(metadata: BookMetadata, author_name: str) -> str:
+    """Return the primary author's sort name from extracted metadata.
+
+    Parameters
+    ----------
+    metadata : BookMetadata
+        Metadata extracted from the uploaded file.
+    author_name : str
+        Display name of the primary author.
+
+    Returns
+    -------
+    str
+        ``sort_as`` for the matching author, or ``author_name`` when none is set.
+    """
+    contributors = metadata.contributors
+    if not isinstance(contributors, list):
+        return author_name
+
+    named_match: Contributor | None = None
+    first_author: Contributor | None = None
+    for contributor in contributors:
+        role = (contributor.role or "author").lower()
+        if role not in _AUTHOR_ROLES:
+            continue
+        if first_author is None:
+            first_author = contributor
+        if contributor.name == author_name:
+            named_match = contributor
+            break
+
+    chosen = named_match or first_author
+    if chosen is not None and chosen.sort_as:
+        return chosen.sort_as
+    return author_name
+
+
+def _isbn_from_identifiers(
+    identifiers: list[dict[str, str]] | None,
+) -> str:
+    """Pick the best ISBN value from extracted identifiers.
+
+    Parameters
+    ----------
+    identifiers : list[dict[str, str]] | None
+        Identifier list from file metadata.
+
+    Returns
+    -------
+    str
+        ISBN-13, ISBN, or ISBN-10 value, or an empty string when none exist.
+    """
+    if not identifiers:
+        return ""
+
+    by_type: dict[str, str] = {}
+    for ident in identifiers:
+        ident_type = ident.get("type", "").lower().strip()
+        ident_val = ident.get("val", "").strip()
+        if ident_type in ISBN_TYPES and ident_val and ident_type not in by_type:
+            by_type[ident_type] = ident_val
+
+    for ident_type in _ISBN_TYPE_PRIORITY:
+        if ident_type in by_type:
+            return by_type[ident_type]
+    return ""
 
 
 class BookWriteOperations:
@@ -336,10 +408,16 @@ class BookWriteOperations:
             book.sort = title_sort
         book.last_modified = datetime.now(UTC)
 
-    def _get_or_create_author(self, *, session: Session, author_name: str) -> Author:
+    def _get_or_create_author(
+        self,
+        *,
+        session: Session,
+        author_name: str,
+        author_sort: str | None = None,
+    ) -> Author:
         author = session.exec(select(Author).where(Author.name == author_name)).first()
         if author is None:
-            author = Author(name=author_name, sort=author_name)
+            author = Author(name=author_name, sort=author_sort or author_name)
             session.add(author)
             self._retry.flush(session)
         if author.id is None:
@@ -360,12 +438,13 @@ class BookWriteOperations:
         book_path_str: str,
         pubdate: datetime | None = None,
         series_index: float | None = None,
+        author_sort: str | None = None,
     ) -> Book:
         now = datetime.now(UTC)
         db_book = Book(
             title=title,
             sort=title,
-            author_sort=author_name,
+            author_sort=author_sort or author_name,
             timestamp=now,
             pubdate=pubdate,
             series_index=series_index if series_index is not None else 1.0,
@@ -399,7 +478,12 @@ class BookWriteOperations:
         file_size: int,
         pubdate: datetime | None = None,
     ) -> tuple[Book, int]:
-        author = self._get_or_create_author(session=session, author_name=author_name)
+        author_sort = _primary_author_sort(metadata, author_name)
+        author = self._get_or_create_author(
+            session=session,
+            author_name=author_name,
+            author_sort=author_sort,
+        )
         sort_title = metadata.sort_title or title
         final_pubdate = pubdate if pubdate is not None else metadata.pubdate
 
@@ -410,10 +494,15 @@ class BookWriteOperations:
             book_path_str=book_path_str,
             pubdate=final_pubdate,
             series_index=metadata.series_index,
+            author_sort=author_sort,
         )
 
         if metadata.sort_title and db_book.sort != sort_title:
             db_book.sort = sort_title
+
+        isbn = _isbn_from_identifiers(metadata.identifiers)
+        if isbn:
+            db_book.isbn = isbn
 
         if db_book.id is None:
             msg = "Book ID is None after creation"

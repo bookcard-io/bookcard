@@ -879,7 +879,8 @@ class BookRelationshipManager(IBookRelationshipManager):
         """
         for contributor in contributors:
             # Skip if already added as primary author or if role is 'author'
-            if contributor.role and contributor.role != "author" and contributor.name:
+            role = (contributor.role or "").lower()
+            if role and role not in {"author", "aut"} and contributor.name:
                 # Add as additional author (Calibre limitation)
                 author = self._get_or_create_author(session, contributor.name)
                 # Check if link already exists

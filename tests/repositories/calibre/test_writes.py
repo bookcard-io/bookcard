@@ -28,6 +28,7 @@ from sqlmodel import Session, select
 
 from bookcard.models.core import Author, Book
 from bookcard.repositories.calibre.writes import BookWriteOperations
+from bookcard.services.book_metadata import Contributor
 
 if TYPE_CHECKING:
     from bookcard.repositories.calibre.retry import SQLiteRetryPolicy
@@ -117,6 +118,154 @@ class TestBookWriteOperations:
         book = in_memory_db.exec(select(Book).where(Book.id == book_id)).first()
         assert book is not None
         assert book.title == "Test Book"
+
+        tmp_path.unlink()
+
+    def test_add_book_persists_author_sort_and_isbn(
+        self,
+        in_memory_db: Session,
+        temp_library_path: Path,
+        retry_policy: SQLiteRetryPolicy,
+    ) -> None:
+        """Test add_book stores file-as author sort and the best ISBN."""
+        session_manager = MockSessionManager(in_memory_db)
+        file_manager = MockFileManager()
+        relationship_manager = MockBookRelationshipManager()
+        metadata_service = MockBookMetadataService()
+        original_extract = metadata_service.extract_metadata
+
+        def extract_metadata(
+            file_path: Path, file_format: str
+        ) -> tuple[object, bytes | None]:
+            metadata, cover = original_extract(file_path, file_format)
+            metadata.contributors = [
+                Contributor(
+                    name="Test Author",
+                    role="author",
+                    sort_as="Author, Test",
+                )
+            ]
+            metadata.identifiers = [
+                {"type": "uuid", "val": "8dfc0d98-4713-456c-9dcb-062eee974883"},
+                {"type": "isbn10", "val": "1408850176"},
+                {"type": "isbn13", "val": "9781408850176"},
+                {"type": "amazon", "val": "B00MXXJE86"},
+            ]
+            return metadata, cover
+
+        metadata_service.extract_metadata = extract_metadata  # type: ignore[method-assign]
+        pathing = MagicMock()
+        pathing.prepare_book_path_and_format.return_value = (
+            "Author/Book",
+            "Book",
+            "EPUB",
+        )
+        pathing.normalize_title_and_author.return_value = ("Test Book", "Test Author")
+        get_book_full = MagicMock()
+
+        with NamedTemporaryFile(delete=False, suffix=".epub") as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(b"test content")
+
+        operations = BookWriteOperations(
+            session_manager=session_manager,
+            retry_policy=retry_policy,
+            file_manager=file_manager,
+            relationship_manager=relationship_manager,
+            metadata_service=metadata_service,
+            pathing=pathing,
+            calibre_db_path=temp_library_path,
+            get_book_full=get_book_full,
+        )
+
+        book_id = operations.add_book(
+            file_path=tmp_path,
+            file_format="epub",
+            title="Test Book",
+            author_name="Test Author",
+            library_path=temp_library_path,
+        )
+
+        book = in_memory_db.exec(select(Book).where(Book.id == book_id)).first()
+        author = in_memory_db.exec(
+            select(Author).where(Author.name == "Test Author")
+        ).first()
+        assert book is not None
+        assert book.author_sort == "Author, Test"
+        assert book.isbn == "9781408850176"
+        assert author is not None
+        assert author.sort == "Author, Test"
+
+        tmp_path.unlink()
+
+    def test_add_book_keeps_existing_author_sort(
+        self,
+        in_memory_db: Session,
+        temp_library_path: Path,
+        retry_policy: SQLiteRetryPolicy,
+    ) -> None:
+        """Test add_book does not overwrite an existing author's sort name."""
+        existing = Author(name="Test Author", sort="Custom Sort")
+        in_memory_db.add(existing)
+        in_memory_db.commit()
+
+        session_manager = MockSessionManager(in_memory_db)
+        metadata_service = MockBookMetadataService()
+        original_extract = metadata_service.extract_metadata
+
+        def extract_metadata(
+            file_path: Path, file_format: str
+        ) -> tuple[object, bytes | None]:
+            metadata, cover = original_extract(file_path, file_format)
+            metadata.contributors = [
+                Contributor(
+                    name="Test Author",
+                    role="aut",
+                    sort_as="Author, Test",
+                )
+            ]
+            return metadata, cover
+
+        metadata_service.extract_metadata = extract_metadata  # type: ignore[method-assign]
+        pathing = MagicMock()
+        pathing.prepare_book_path_and_format.return_value = (
+            "Author/Book",
+            "Book",
+            "EPUB",
+        )
+        pathing.normalize_title_and_author.return_value = ("Test Book", "Test Author")
+
+        with NamedTemporaryFile(delete=False, suffix=".epub") as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(b"test content")
+
+        operations = BookWriteOperations(
+            session_manager=session_manager,
+            retry_policy=retry_policy,
+            file_manager=MockFileManager(),
+            relationship_manager=MockBookRelationshipManager(),
+            metadata_service=metadata_service,
+            pathing=pathing,
+            calibre_db_path=temp_library_path,
+            get_book_full=MagicMock(),
+        )
+
+        book_id = operations.add_book(
+            file_path=tmp_path,
+            file_format="epub",
+            title="Test Book",
+            author_name="Test Author",
+            library_path=temp_library_path,
+        )
+
+        book = in_memory_db.exec(select(Book).where(Book.id == book_id)).first()
+        author = in_memory_db.exec(
+            select(Author).where(Author.name == "Test Author")
+        ).first()
+        assert book is not None
+        assert book.author_sort == "Author, Test"
+        assert author is not None
+        assert author.sort == "Custom Sort"
 
         tmp_path.unlink()
 
