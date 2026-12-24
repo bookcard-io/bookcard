@@ -29,6 +29,7 @@ from uuid import uuid4
 from sqlalchemy import event
 from sqlmodel import Session, create_engine
 
+from bookcard.db.sqlite_runtime import configure_sqlite_connection
 from bookcard.repositories.interfaces import ISessionManager
 
 if TYPE_CHECKING:
@@ -118,8 +119,9 @@ class CalibreSessionManager(ISessionManager):
             ) -> None:
                 """Configure SQLite connection for Calibre database.
 
-                This applies SQLite pragmas that improve concurrency and registers
-                Calibre-specific SQLite functions required by Calibre triggers.
+                This applies SQLite pragmas that match the database filesystem
+                and registers Calibre-specific SQLite functions required by
+                Calibre triggers.
 
                 Parameters
                 ----------
@@ -131,14 +133,7 @@ class CalibreSessionManager(ISessionManager):
                 # connection_record is required by event listener signature but unused
                 _ = connection_record
 
-                cursor = dbapi_conn.cursor()
-                try:
-                    # Enable WAL mode (Write-Ahead Logging) for better concurrency
-                    cursor.execute("PRAGMA journal_mode=WAL")
-                    # Wait up to 30 seconds if the database is busy/locked
-                    cursor.execute("PRAGMA busy_timeout=30000")
-                finally:
-                    cursor.close()
+                configure_sqlite_connection(dbapi_conn, self._db_path)
 
                 # Register each function (create_function is idempotent)
                 for (

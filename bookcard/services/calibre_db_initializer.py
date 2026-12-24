@@ -27,11 +27,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import inspect
+from sqlalchemy import event, inspect
 from sqlmodel import Session, SQLModel, create_engine
 
 if TYPE_CHECKING:
+    import sqlite3
+
     from sqlalchemy import Engine
+
+from bookcard.db.sqlite_runtime import configure_sqlite_connection
 
 # Import all Calibre models to ensure they're registered with SQLModel.metadata
 from bookcard.models.core import (  # noqa: F401
@@ -118,6 +122,41 @@ class CalibreDatabaseInitializer:
         self._calibre_db_file = calibre_db_file
         self._db_path = self._calibre_db_path / self._calibre_db_file
 
+    @staticmethod
+    def _create_engine(db_path: Path) -> Engine:
+        """Create a SQLite engine with the shared runtime pragma policy.
+
+        Parameters
+        ----------
+        db_path : Path
+            Path to the Calibre database file.
+
+        Returns
+        -------
+        Engine
+            SQLAlchemy engine with SQLite pragmas applied on connect.
+        """
+        engine = create_engine(f"sqlite:///{db_path}", echo=False, future=True)
+
+        @event.listens_for(engine, "connect")
+        def _configure_sqlite_connection(
+            dbapi_conn: sqlite3.Connection,
+            connection_record: object,
+        ) -> None:
+            """Apply filesystem-aware SQLite pragmas.
+
+            Parameters
+            ----------
+            dbapi_conn : sqlite3.Connection
+                SQLite database connection.
+            connection_record : object
+                Connection record required by the event listener signature.
+            """
+            _ = connection_record
+            configure_sqlite_connection(dbapi_conn, db_path)
+
+        return engine
+
     def initialize(self) -> None:
         """Initialize a new Calibre database.
 
@@ -150,9 +189,7 @@ class CalibreDatabaseInitializer:
             msg = f"Directory {self._calibre_db_path} is not writable"
             raise PermissionError(msg)
 
-        # Create database engine
-        db_url = f"sqlite:///{self._db_path}"
-        engine = create_engine(db_url, echo=False, future=True)
+        engine = self._create_engine(self._db_path)
 
         try:
             # Create all tables
@@ -256,8 +293,7 @@ class CalibreDatabaseInitializer:
             return False
 
         try:
-            db_url = f"sqlite:///{db_path}"
-            engine = create_engine(db_url, echo=False, future=True)
+            engine = CalibreDatabaseInitializer._create_engine(db_path)
             try:
                 inspector = inspect(engine)
                 existing_tables = set(inspector.get_table_names())

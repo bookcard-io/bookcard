@@ -29,13 +29,18 @@ from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine
 
 from bookcard.config import AppConfig
+from bookcard.db.sqlite_runtime import (
+    configure_sqlite_connection,
+    sqlite_path_from_url,
+)
 
 
 def create_db_engine(config: AppConfig | None = None) -> Engine:
     """Create a SQLAlchemy engine for the configured database.
 
-    For SQLite databases, configures WAL mode and connection timeouts
-    to handle concurrent access better.
+    For SQLite databases, configures journal mode and connection timeouts
+    to handle concurrent access better. WAL is used on local disks;
+    network filesystems use DELETE journal mode.
 
     Parameters
     ----------
@@ -51,8 +56,9 @@ def create_db_engine(config: AppConfig | None = None) -> Engine:
 
     # Configure SQLite for better concurrent access
     connect_args = {}
+    sqlite_path = None
     if cfg.database_url.startswith("sqlite"):
-        # Enable WAL mode for better concurrent read/write performance
+        sqlite_path = sqlite_path_from_url(cfg.database_url)
         # Set timeout to 30 seconds for lock contention
         connect_args = {
             "timeout": 30.0,
@@ -67,7 +73,6 @@ def create_db_engine(config: AppConfig | None = None) -> Engine:
         pool_pre_ping=True,  # Verify connections before using
     )
 
-    # Enable WAL mode for SQLite databases
     if cfg.database_url.startswith("sqlite"):
 
         @event.listens_for(engine, "connect")
@@ -76,12 +81,7 @@ def create_db_engine(config: AppConfig | None = None) -> Engine:
             connection_record: object,  # noqa: ARG001
         ) -> None:
             """Set SQLite pragmas for better concurrent access."""
-            cursor = dbapi_conn.cursor()
-            # Enable WAL mode (Write-Ahead Logging) for better concurrency
-            cursor.execute("PRAGMA journal_mode=WAL")
-            # Increase busy timeout (already set in connect_args, but ensure it)
-            cursor.execute("PRAGMA busy_timeout=30000")
-            cursor.close()
+            configure_sqlite_connection(dbapi_conn, sqlite_path)
 
     return engine
 
