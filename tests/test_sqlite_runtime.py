@@ -194,10 +194,11 @@ def test_is_network_filesystem_resolve_oserror(
         raise OSError("resolve failed")
 
     monkeypatch.setattr(Path, "resolve", _raise_oserror)
-    assert not is_network_filesystem(
-        "/home/khoa/.bookcard/bookcard.db",
-        mountinfo_text=NFS_MOUNTINFO,
+    monkeypatch.setattr(
+        "bookcard.db.sqlite_runtime._read_mountinfo",
+        lambda: NFS_MOUNTINFO,
     )
+    assert not is_network_filesystem("/home/khoa/.bookcard/bookcard.db")
 
 
 def test_configure_sqlite_connection_network_pragma_error_reads_mode(

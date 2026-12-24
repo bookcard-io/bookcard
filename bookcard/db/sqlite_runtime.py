@@ -90,17 +90,20 @@ def is_network_filesystem(
     bool
         ``True`` if the longest matching mount is a known network filesystem.
     """
-    resolved = Path(path).expanduser()
-    try:
-        resolved = resolved.resolve()
-    except OSError:
-        resolved = resolved.absolute()
-
     mountinfo = mountinfo_text if mountinfo_text is not None else _read_mountinfo()
     if mountinfo is None:
         return False
 
-    match = _longest_mount_match(resolved, mountinfo)
+    candidate = Path(path).expanduser()
+    # Injected mountinfo is compared as POSIX paths so tests stay portable.
+    # Live classification resolves the real filesystem path first.
+    if mountinfo_text is None:
+        try:
+            candidate = candidate.resolve()
+        except OSError:
+            candidate = candidate.absolute()
+
+    match = _longest_mount_match(_posix_path(candidate), mountinfo)
     if match is None:
         return False
     return _is_network_fstype(match[1])
@@ -259,7 +262,7 @@ def _unescape_mountinfo(value: str) -> str:
     )
 
 
-def _parse_mountinfo_line(line: str) -> tuple[Path, str] | None:
+def _parse_mountinfo_line(line: str) -> tuple[str, str] | None:
     """Parse one mountinfo line into a mount point and filesystem type.
 
     Parameters
@@ -269,7 +272,7 @@ def _parse_mountinfo_line(line: str) -> tuple[Path, str] | None:
 
     Returns
     -------
-    tuple[Path, str] | None
+    tuple[str, str] | None
         ``(mount_point, fstype)``, or ``None`` if the line is malformed.
     """
     if " - " not in line:
@@ -279,26 +282,26 @@ def _parse_mountinfo_line(line: str) -> tuple[Path, str] | None:
     post_fields = post.split()
     if len(pre_fields) < 5 or not post_fields:
         return None
-    mount_point = Path(_unescape_mountinfo(pre_fields[4]))
+    mount_point = _posix_path(_unescape_mountinfo(pre_fields[4]))
     return mount_point, post_fields[0]
 
 
-def _longest_mount_match(path: Path, mountinfo: str) -> tuple[Path, str] | None:
+def _longest_mount_match(path: str, mountinfo: str) -> tuple[str, str] | None:
     """Find the mount whose mount point is the longest prefix of ``path``.
 
     Parameters
     ----------
-    path : Path
-        Resolved filesystem path.
+    path : str
+        POSIX filesystem path.
     mountinfo : str
         Contents of mountinfo.
 
     Returns
     -------
-    tuple[Path, str] | None
+    tuple[str, str] | None
         Best matching ``(mount_point, fstype)``, if any.
     """
-    best: tuple[Path, str] | None = None
+    best: tuple[str, str] | None = None
     best_len = -1
     for line in mountinfo.splitlines():
         parsed = _parse_mountinfo_line(line)
@@ -307,33 +310,51 @@ def _longest_mount_match(path: Path, mountinfo: str) -> tuple[Path, str] | None:
         mount_point, fstype = parsed
         if not _path_is_on_mount(path, mount_point):
             continue
-        mount_len = len(mount_point.as_posix())
+        mount_len = len(mount_point)
         if mount_len > best_len:
             best = (mount_point, fstype)
             best_len = mount_len
     return best
 
 
-def _path_is_on_mount(path: Path, mount_point: Path) -> bool:
+def _path_is_on_mount(path: str, mount_point: str) -> bool:
     """Return whether ``path`` is the mount point or a descendant of it.
 
     Parameters
     ----------
-    path : Path
-        Resolved filesystem path.
-    mount_point : Path
-        Candidate mount point.
+    path : str
+        POSIX filesystem path.
+    mount_point : str
+        Candidate POSIX mount point.
 
     Returns
     -------
     bool
         ``True`` if ``path`` belongs to ``mount_point``.
     """
-    try:
-        path.relative_to(mount_point)
-    except ValueError:
-        return False
-    return True
+    if path == mount_point:
+        return True
+    prefix = mount_point if mount_point.endswith("/") else f"{mount_point}/"
+    return path.startswith(prefix)
+
+
+def _posix_path(path: Path | str) -> str:
+    """Normalize a path to a POSIX string for mount matching.
+
+    Parameters
+    ----------
+    path : Path | str
+        Filesystem path.
+
+    Returns
+    -------
+    str
+        POSIX path without a trailing slash, except for root.
+    """
+    text = Path(path).as_posix().replace("\\", "/")
+    if text != "/" and text.endswith("/"):
+        return text.rstrip("/")
+    return text
 
 
 def _is_network_fstype(fstype: str) -> bool:
