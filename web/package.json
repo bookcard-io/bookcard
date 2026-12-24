@@ -75,7 +75,7 @@
     "@commitlint/config-conventional": "^20.0.0",
     "@commitlint/prompt-cli": "^20.1.0",
     "@faker-js/faker": "^10.1.0",
-    "@lingual/i18n-check": "^0.8.12",
+    "@lingual/i18n-check": "^0.9.5",
     "@playwright/test": "^1.56.1",
     "@spotlightjs/spotlight": "^4.10.0",
     "@storybook/addon-a11y": "^10.1.11",
