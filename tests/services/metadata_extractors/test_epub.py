@@ -436,7 +436,10 @@ def test_normalize_identifier(extractor: EpubMetadataExtractor) -> None:
     """Test _normalize_identifier (covers lines 526-548)."""
     # Test URN format
     result = extractor._normalize_identifier("", "urn:isbn:1234567890")
-    assert result["type"] == "isbn"
+    assert result == {"type": "isbn10", "val": "1234567890"}
+
+    result = extractor._normalize_identifier("", "urn:isbn:9780593955994")
+    assert result == {"type": "isbn13", "val": "9780593955994"}
 
     # Test DOI
     result = extractor._normalize_identifier("", "doi:10.1234/test")
@@ -830,6 +833,16 @@ def test_extract_role_marc_relator(extractor: EpubMetadataExtractor) -> None:
     refinements2 = {"creator1": [refine_elem2]}
     role = extractor._extract_role(creator_elem, refinements2)
     assert role == "editor"
+
+    # EPUB 3 MARC role written as a short code with scheme="marc:relators"
+    refine_elem3 = etree.fromstring(
+        '<meta xmlns="http://www.idpf.org/2007/opf" refines="#creator1" '
+        'property="role" scheme="marc:relators">aut</meta>',
+        parser=parser2,
+    )
+    refinements3 = {"creator1": [refine_elem3]}
+    role = extractor._extract_role(creator_elem, refinements3)
+    assert role == "author"
 
 
 def test_extract_series_with_position(extractor: EpubMetadataExtractor) -> None:

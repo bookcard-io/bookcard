@@ -126,6 +126,7 @@ def test_enforced_metadata_round_trips(
     assert meta.author == "Matt Dinniman"
     assert meta.contributors is not None
     assert meta.contributors[0].sort_as == "Dinniman, Matt"
+    assert meta.contributors[0].role == "author"
     assert meta.series == "Dungeon Crawler Carl"
     assert meta.series_index == 5.0
     assert meta.publisher == "Dandy House"

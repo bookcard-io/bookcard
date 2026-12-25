@@ -745,6 +745,7 @@ class TestAddBookContributors:
             ([Contributor(name="Translator", role="translator")], 1),
             ([Contributor(name="Editor", role="editor")], 1),
             ([Contributor(name="Author", role="author")], 0),  # Author role skipped
+            ([Contributor(name="Author", role="aut")], 0),  # MARC author code skipped
             (
                 [
                     Contributor(name="Translator", role="translator"),

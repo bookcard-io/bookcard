@@ -263,6 +263,8 @@ class MockBookMetadataService(IBookMetadataService):
         metadata.pubdate = datetime.now(UTC)
         metadata.series_index = 1.0
         metadata.sort_title = None
+        metadata.contributors = []
+        metadata.identifiers = []
         self.extracted_metadata.append({
             "file_path": file_path,
             "file_format": file_format,

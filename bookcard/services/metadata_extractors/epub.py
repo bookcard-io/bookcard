@@ -547,7 +547,10 @@ class EpubMetadataExtractor(MetadataExtractionStrategy):
         if value.lower().startswith("urn:"):
             parts = value[4:].split(":", 1)
             if len(parts) == 2:
-                return {"type": parts[0], "val": parts[1]}
+                urn_type, urn_val = parts[0].lower(), parts[1]
+                if urn_type in ("isbn", "isbn10", "isbn13"):
+                    return self._isbn_identifier(urn_val)
+                return {"type": urn_type, "val": urn_val}
 
         # Handle DOI
         if value.lower().startswith("doi:"):
@@ -557,21 +560,39 @@ class EpubMetadataExtractor(MetadataExtractionStrategy):
             # Calibre-style EPUB 3 identifiers carry the type as a prefix
             prefixed = split_prefixed_value(value)
             if prefixed is not None:
-                return {"type": prefixed[0], "val": prefixed[1]}
+                prefix_type, prefix_val = prefixed
+                if prefix_type in ("isbn", "isbn10", "isbn13"):
+                    return self._isbn_identifier(prefix_val)
+                return {"type": prefix_type, "val": prefix_val}
             if is_uuid(value):
                 return {"type": "uuid", "val": value}
 
         # Handle ISBN
-        if scheme in ("isbn", "") or not scheme:
-            clean_isbn = "".join(c for c in value if c.isdigit())
-            if len(clean_isbn) == 13:
-                return {"type": "isbn13", "val": value}
-            if len(clean_isbn) == 10:
-                return {"type": "isbn10", "val": value}
-            return {"type": "isbn", "val": value}
+        if scheme in ("isbn", "isbn10", "isbn13", "") or not scheme:
+            return self._isbn_identifier(value)
 
         # Use scheme as type
         return {"type": scheme or "unknown", "val": value}
+
+    def _isbn_identifier(self, value: str) -> dict[str, str]:
+        """Classify an ISBN value by digit length.
+
+        Parameters
+        ----------
+        value : str
+            Raw ISBN text.
+
+        Returns
+        -------
+        dict[str, str]
+            Identifier with type ``isbn13``, ``isbn10``, or ``isbn``.
+        """
+        clean_isbn = "".join(c for c in value if c.isdigit())
+        if len(clean_isbn) == 13:
+            return {"type": "isbn13", "val": value}
+        if len(clean_isbn) == 10:
+            return {"type": "isbn10", "val": value}
+        return {"type": "isbn", "val": value}
 
     def _extract_contributors(
         self,
@@ -617,19 +638,32 @@ class EpubMetadataExtractor(MetadataExtractionStrategy):
         # Check refinements for role property
         role_prop = self._get_property_value(element, refinements, "role")
         if role_prop:
-            # Check if it's a MARC relator
-            if PREFIX_MARC in role_prop:
-                relator_code = role_prop.split("/")[-1]
-                return MARC_RELATORS.get(relator_code)
-            # Direct role value
-            return role_prop
+            return self._map_role(role_prop)
 
         # Check opf:role attribute (EPUB 2/3.1)
         opf_role = element.get("{http://www.idpf.org/2007/opf}role")
         if opf_role:
-            return MARC_RELATORS.get(opf_role, opf_role)
+            return self._map_role(opf_role)
 
         return None
+
+    def _map_role(self, role: str) -> str:
+        """Map a MARC relator code or URL to a contributor role name.
+
+        Parameters
+        ----------
+        role : str
+            Role text such as ``aut``, ``author``, or a MARC relator URL.
+
+        Returns
+        -------
+        str
+            Normalized role name, or the original value when unmapped.
+        """
+        code = role.strip()
+        if PREFIX_MARC in code:
+            code = code.rsplit("/", 1)[-1]
+        return MARC_RELATORS.get(code.lower(), role)
 
     def _extract_series(
         self,
