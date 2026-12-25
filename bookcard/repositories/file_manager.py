@@ -65,7 +65,10 @@ class CalibreFileManager(IFileManager):
         book_dir = library_path / book_path_str
         book_dir.mkdir(parents=True, exist_ok=True)
         library_file_path = book_dir / f"{title_dir}.{file_format.lower()}"
-        shutil.copy2(file_path, library_file_path)
+        # copyfile writes bytes only. copy2 also copies mode and timestamps,
+        # and chmod can fail with EPERM on network filesystems even when the
+        # destination file is writable.
+        shutil.copyfile(file_path, library_file_path)
 
     def save_book_cover(
         self,
