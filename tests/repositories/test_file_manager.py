@@ -104,6 +104,34 @@ class TestCalibreFileManagerSaveBookFile:
         target_file = tmp_library_path / f"Author/Title/Title{expected_extension}"
         assert target_file.exists()
 
+    def test_save_book_file_overwrites_when_metadata_copy_fails(
+        self,
+        file_manager: CalibreFileManager,
+        tmp_path: Path,
+        tmp_library_path: Path,
+    ) -> None:
+        """Test save_book_file overwrites even if chmod/copystat would fail."""
+        source_file = tmp_path / "source.epub"
+        source_file.write_bytes(b"updated content")
+        target_dir = tmp_library_path / "Author/Title"
+        target_dir.mkdir(parents=True)
+        target_file = target_dir / "Title.epub"
+        target_file.write_bytes(b"original content")
+
+        with patch(
+            "shutil.copystat",
+            side_effect=PermissionError(1, "Operation not permitted"),
+        ):
+            file_manager.save_book_file(
+                file_path=source_file,
+                library_path=tmp_library_path,
+                book_path_str="Author/Title",
+                title_dir="Title",
+                file_format="EPUB",
+            )
+
+        assert target_file.read_bytes() == b"updated content"
+
 
 class TestCalibreFileManagerSaveBookCover:
     """Test save_book_cover method."""
